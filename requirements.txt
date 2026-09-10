@@ -1,0 +1,16 @@
+# Core
+python-dotenv
+
+# LlamaIndex
+llama-index-core
+llama-index-llms-ollama
+llama-index-embeddings-huggingface
+pypdf
+
+# LiveKit Agents Framework
+livekit
+livekit-agents
+livekit-plugins-silero
+livekit-plugins-assemblyai
+livekit-plugins-cartesia
+livekit-plugins-llama-index
