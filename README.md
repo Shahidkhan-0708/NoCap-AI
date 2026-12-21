@@ -1,5 +1,7 @@
 # 🎙️ NoCap AI — Real-Time Voice RAG Agent
 
+Talk to your documents: ask questions by voice, get answers grounded in your own files.
+
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![LiveKit](https://img.shields.io/badge/LiveKit-Agents%201.8%2B-black.svg?logo=livekit&logoColor=white)](https://livekit.io/)
 [![LlamaIndex](https://img.shields.io/badge/LlamaIndex-RAG%20Orchestration-purple.svg)](https://www.llamaindex.ai/)
