@@ -1,0 +1,62 @@
+{
+  "cases": [
+    {
+      "audio_file": "real-01.m4a",
+      "expected": {
+        "amount": 600,
+        "intent": "record_loan_given",
+        "person": "Ramesh",
+        "time": null
+      },
+      "id": "real-01",
+      "reference": "Ramesh ko paanch sau nahi sorry chhe sau rupaye udhaar likh do.",
+      "note": "Shahid actually spoke a self-correction (500 nahi sorry 600), not the scripted 500; reference/expected updated to the final 600."
+    },
+    {
+      "audio_file": "real-02.m4a",
+      "expected": {
+        "amount": null,
+        "intent": null,
+        "person": null,
+        "time": "paanch baje"
+      },
+      "id": "real-02",
+      "reference": "Umm kal chaar baje nahi sorry paanch baje RAG architecture pe meeting rakhni hai."
+    },
+    {
+      "audio_file": "real-03.m4a",
+      "expected": {
+        "amount": null,
+        "intent": null,
+        "person": null,
+        "time": null
+      },
+      "id": "real-03",
+      "reference": "Aaj ke lecture notes se teen main action items nikal kar summarize kar do."
+    },
+    {
+      "audio_file": "real-04.m4a",
+      "expected": {
+        "amount": 2500,
+        "intent": "add_income",
+        "person": "Suresh",
+        "time": null
+      },
+      "id": "real-04",
+      "reference": "Suresh se dhai hazar rupaye jama hue hain, bill clear kar dena."
+    },
+    {
+      "audio_file": "real-05.m4a",
+      "expected": {
+        "amount": null,
+        "intent": null,
+        "person": null,
+        "time": null
+      },
+      "id": "real-05",
+      "reference": "Mera NoCap AI ka P95 latency benchmark abhi tak complete nahi hua hai."
+    }
+  ],
+  "description": "Scripted ground-truth sentences for real-audio Hinglish eval. Record each sentence as its own clip (suggested audio_file name), transcribe with Whisper (Groq whisper-large-v3-turbo, language hi), save transcripts as JSON {case-id: transcript} or [{id, transcript, stt_ms}], then score with evals/real_audio_eval.py. References are Roman Hinglish as scripted; Whisper may return Devanagari, which the speech engine transliterates. No results are claimed until a real run is recorded.",
+  "language": "hi-en code-switched (Roman script reference)"
+}

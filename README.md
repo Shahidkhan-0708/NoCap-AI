@@ -1,257 +1,95 @@
-# 🎙️ NoCap AI — Real-Time Voice RAG Agent
+# NoCap AI — Voice RAG Agent
 
 Talk to your documents: ask questions by voice, get answers grounded in your own files.
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg?logo=python&logoColor=white)](https://www.python.org/)
-[![LiveKit](https://img.shields.io/badge/LiveKit-Agents%201.8%2B-black.svg?logo=livekit&logoColor=white)](https://livekit.io/)
-[![LlamaIndex](https://img.shields.io/badge/LlamaIndex-RAG%20Orchestration-purple.svg)](https://www.llamaindex.ai/)
-[![Ollama](https://img.shields.io/badge/Ollama-Gemma%203-white.svg?logo=ollama&logoColor=black)](https://ollama.com/)
-[![Cartesia](https://img.shields.io/badge/Cartesia-Sonic--2%20TTS-cyan.svg)](https://cartesia.ai/)
-[![AssemblyAI](https://img.shields.io/badge/AssemblyAI-Streaming%20STT-blueviolet.svg)](https://www.assemblyai.com/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+Pipeline: Silero VAD → AssemblyAI STT → hybrid retrieval (dense vectors + BM25, fused with reciprocal-rank fusion) → Groq LLM → Cartesia TTS, orchestrated with LiveKit Agents and LlamaIndex.
 
-> **NoCap AI** is a ultra-responsive, real-time voice assistant powered by **LiveKit Agents**, **LlamaIndex RAG**, and local LLMs via **Ollama**. It talks with zero delay, delivers verified factual answers from your custom knowledge documents without hallucinating ("no cap"), and brings a witty, dynamic conversational personality.
+> Honest status: this is a working portfolio project, not a measured production system. Latency is **unmeasured** — the agent logs per-turn latency as structured JSON (see [BENCHMARKS.md](BENCHMARKS.md)), and no latency or accuracy numbers are claimed until recorded there. Retrieval grounding reduces made-up answers but does not eliminate them; the prompt instructs the model to say when the context has no answer.
 
----
+## Features
 
-## 📌 Table of Contents
+- **Groq by default** (`LLM_PROVIDER=groq`, model via `GROQ_MODEL`, default `openai/gpt-oss-20b`, chosen for fast time-to-first-token; the previous default `llama-3.3-70b-versatile` is deprecated on free/developer tiers with shutdown 2026-08-16). Ollama remains an optional local fallback (`LLM_PROVIDER=ollama`); it is not the default and not required.
+- **Hybrid retrieval**: dense search over `docs/` (LlamaIndex + `BAAI/bge-small-en-v1.5` embeddings) combined with BM25 keyword search, fused via reciprocal-rank fusion. The index rebuilds automatically when documents change (fingerprint check).
+- **Barge-in**: LiveKit interruption handling (Silero VAD; adaptive interruption on LiveKit Cloud) stops TTS playback when the user starts speaking, an explicit user-speaking handler calls `session.interrupt()`, and the in-flight LLM stream task is cancelled, closing the Groq stream.
+- **Latency telemetry**: one structured JSON log line per turn (`retrieval_ms`, `llm_ttft_ms`, `llm_total_ms`, interrupted flag) plus LiveKit per-plugin STT/TTS metrics. See [BENCHMARKS.md](BENCHMARKS.md).
+- **Fail-fast config**: missing API keys produce one clear startup error naming the variables, instead of a provider error mid-call.
+- **Voice stack**: AssemblyAI streaming STT, Cartesia Sonic-3 TTS, prewarmed Silero VAD.
+- **Own deterministic speech engine** (`src/speech/`, zero API, stdlib only): an energy VAD gate with adaptive noise floor and hangover (Silero used only if already installed, honestly reported), a Hinglish normalizer that fixes predictable ASR errors (`udaar` → `udhaar`, `panchso` → `paanch sau`) via phonetic folding + bounded edit distance against a domain lexicon, and an intent/slot parser (amount/person/intent with confidence) that handles high-confidence commands locally and flags only uncertain turns for LLM fallback. Simulated before/after numbers (documented corruption rules, **not** real Whisper output) are in [BENCHMARKS.md](BENCHMARKS.md); reproduce with `python evals/simulated_before_after.py`.
+- **2-pass smart Hinglish dictation** (`src/speech/dictation_pipeline.py` + `smart_formatter.py`): Pass 1 shows normalized partials live (local, <15 ms budget); on a ≥350 ms pause (VadGate segments) Pass 2 rewrites the utterance — filler removal (`umm`, `matlab`, `arre`, `woh kya kehte hain`), mid-sentence self-correction resolution keeping only the final amount/time/person/date (`paanch sau nahi sorry chhe sau` → ₹600), Indian currency formatting (₹1,00,000), punctuation, and a structured `{intent, entity, amount, time, clean_text}` card. Speaking again mid-Pass-2 cancels the rewrite (barge-in) with measured cancel latency. Simulated eval on 15 hand-written dictation cases (**not** real Whisper output): `python evals/dictation_eval.py`, numbers in [BENCHMARKS.md](BENCHMARKS.md). Devanagari Whisper output (language `hi`) is transliterated to Roman Hinglish first — common-word dictionary (`हमारी` → `hamari`, `वेबसाइट` → `website`) plus akshara fallback with Hindi schwa deletion — inside the normalizer, so dictation, parsing and amount extraction all accept either script.
 
-- [✨ Features](#-features)
-- [🏗️ System Architecture](#️-system-architecture)
-- [📂 Project Structure](#-project-structure)
-- [⚙️ Tech Stack & Integrations](#️-tech-stack--integrations)
-- [🚀 Quickstart Guide](#-quickstart-guide)
-  - [1. Prerequisites](#1-prerequisites)
-  - [2. Clone & Setup Virtual Environment](#2-clone--setup-virtual-environment)
-  - [3. Install Dependencies](#3-install-dependencies)
-  - [4. Configure Environment Variables](#4-configure-environment-variables)
-  - [5. Setup Knowledge Base Documents](#5-setup-knowledge-base-documents)
-  - [6. Pull Local LLM & Embedding Model](#6-pull-local-llm--embedding-model)
-- [🎮 Running the Agent](#-running-the-agent)
-  - [Development Mode (LiveKit Cloud)](#development-mode-livekit-cloud)
-  - [Console Mode (Local Mic & Speaker)](#console-mode-local-mic--speaker)
-- [🧩 How It Works (Deep Dive)](#-how-it-works-deep-dive)
-  - [LiveKit 1.8+ Adapter Bridge](#livekit-18-adapter-bridge)
-  - [RAG Indexing & Vector Search](#rag-indexing--vector-search)
-  - [Voice Lifecycle & Interruption Handling](#voice-lifecycle--interruption-handling)
-- [📄 License](#-license)
+Note on privacy: STT (AssemblyAI), LLM (Groq), and TTS (Cartesia) are cloud APIs — audio and transcripts leave the machine. Only embeddings and the vector index are local.
 
----
-
-## ✨ Features
-
-- **⚡ Sub-Second Voice-to-Voice Latency:** End-to-end streaming pipeline linking speech-to-text, LLM token generation, and audio synthesis.
-- **📚 Grounded Retrieval-Augmented Generation (RAG):** Answers user questions strictly using vectorized PDFs (`docs/`) with LlamaIndex and persistent local storage.
-- **🔒 Private Local Inference:** Powered by Ollama (`gemma3`) and Hugging Face local embeddings (`BAAI/bge-small-en-v1.5`), keeping LLM computation private.
-- **🗣️ Natural Voice Experience:**
-  - **Speech-to-Text (STT):** AssemblyAI real-time streaming recognition.
-  - **Voice Activity Detection (VAD):** Pre-warmed Silero VAD for accurate turn-taking.
-  - **Text-to-Speech (TTS):** Cartesia Sonic-2 ultra-realistic conversational voice synthesis with full interruption support.
-- **🤖 Personality & Wit:** Tailored system prompts designed specifically for snappy 1-2 sentence spoken dialog.
-
----
-
-## 🏗️ System Architecture
-
-```mermaid
-flowchart LR
-    User([👤 User / Mic]) -->|Audio Stream| VAD[Silero VAD]
-    VAD -->|Active Voice| STT[AssemblyAI STT]
-    STT -->|Transcript| StreamAdapter[LlamaIndex LLM Adapter]
-    
-    subgraph RAG Engine [LlamaIndex & Ollama]
-        StreamAdapter -->|Query + History| ChatEngine[Context Chat Engine]
-        VectorStore[(Vector Store / docs)] -->|Retrieved Chunks| ChatEngine
-        ChatEngine -->|Prompt + Context| LLM[Ollama - Gemma 3]
-        LLM -->|Token Stream| ChatEngine
-    end
-
-    ChatEngine -->|Async Delta Stream| StreamAdapter
-    StreamAdapter -->|LiveKit ChatChunk| TTS[Cartesia Sonic-2 TTS]
-    TTS -->|Synthesized Audio| Speaker([🔊 LiveKit Room / Speaker])
-```
-
----
-
-## 📂 Project Structure
+## Project structure
 
 ```text
 NoCap-AI/
-├── agent.py                 # Core LiveKit entrypoint, streaming adapter & RAG pipeline
-├── requirements.txt         # Python dependencies
-├── .env.example             # Template for API keys and LiveKit configuration
-├── .gitignore               # Excludes secrets, caches, and persistent index files
-├── LICENSE                  # MIT License
-├── README.md                # Full project documentation
-├── docs/                    # Source PDF knowledge documents
-│   ├── company.pdf          # Company information and policies
-│   ├── products.pdf         # Product catalog and technical specifications
-│   └── faq.pdf              # Frequently asked questions
-└── chat-engine-storage/     # (Auto-generated) Persisted LlamaIndex vector store
+├── agent.py            # LiveKit entrypoint, RAG turn pipeline, barge-in
+├── config.py           # Env config + validation (Groq default)
+├── retrieval.py        # BM25 + reciprocal-rank fusion (pure Python)
+├── telemetry.py        # Per-turn latency telemetry (structured JSON)
+├── tests/test_core.py  # Offline unit tests (config/retrieval/telemetry)
+├── scripts/stress_sessions.py  # 10-session connect scaffold (unmeasured)
+├── scripts/smoke_groq.py       # One retrieval + Groq stream, prints telemetry JSON
+├── evals/hinglish_cases.json   # 30 code-switched Hinglish ASR cases (ledger + RAG)
+├── evals/hinglish_asr_eval.py  # WER + amount/person/intent accuracy + STT latency
+├── evals/simulated_before_after.py  # SIMULATED corruption before/after for src/speech
+├── evals/dictation_cases.json  # 15 SIMULATED dictation cases (fillers/self-corrections)
+├── evals/dictation_eval.py     # SIMULATED raw vs 2-pass dictation eval + barge-in cancel
+├── src/speech/         # Own zero-API engine: vad_gate + hinglish_normalizer + intent_slot_parser
+│                       # + smart_formatter + dictation_pipeline (2-pass dictation)
+├── tests/test_speech_engine.py  # Unit tests per speech module + simulated eval
+├── tests/test_dictation.py      # Smart formatter/pipeline/barge-in + simulated eval tests
+├── BENCHMARKS.md       # Measurement method + results table (unmeasured)
+├── requirements.txt
+├── .env.example
+└── docs/               # Source documents to index (PDFs)
 ```
 
----
+## Quickstart
 
-## ⚙️ Tech Stack & Integrations
-
-| Layer | Technology | Details |
-| :--- | :--- | :--- |
-| **Orchestration** | [LiveKit Agents](https://docs.livekit.io/agents/) | Real-time WebRTC room management, worker sessions, audio dispatch |
-| **RAG & Indexing** | [LlamaIndex](https://www.llamaindex.ai/) | Vector store indexing, context retriever, chat engine |
-| **Embeddings** | [HuggingFace](https://huggingface.co/) | `BAAI/bge-small-en-v1.5` dense embeddings |
-| **LLM Engine** | [Ollama](https://ollama.com/) | Local high-speed inference with `gemma3` |
-| **Voice Detection** | [Silero VAD](https://github.com/snakers4/silero-vad) | Neural voice activity detection prewarmed in memory |
-| **STT** | [AssemblyAI](https://www.assemblyai.com/) | Real-time streaming speech recognition |
-| **TTS** | [Cartesia](https://cartesia.ai/) | State-of-the-art Sonic-2 real-time voice synthesis |
-
----
-
-## 🚀 Quickstart Guide
-
-### 1. Prerequisites
-
-- **Python 3.10+**
-- **[Ollama](https://ollama.com/)** installed and running
-- A **[LiveKit Cloud](https://cloud.livekit.io/)** account (or self-hosted LiveKit server)
-- API Keys for **[AssemblyAI](https://www.assemblyai.com/)** and **[Cartesia](https://cartesia.ai/)**
-
----
-
-### 2. Clone & Setup Virtual Environment
+Prerequisites: Python 3.10+, a LiveKit Cloud project, and API keys for Groq, AssemblyAI, and Cartesia.
 
 ```bash
 git clone https://github.com/Shahidkhan-0708/NoCap-AI.git
 cd NoCap-AI
-
-# Create virtual environment
 python -m venv .venv
-
-# Activate virtual environment
-# Windows (PowerShell):
-.venv\Scripts\Activate.ps1
-# macOS/Linux:
-source .venv/bin/activate
-```
-
----
-
-### 3. Install Dependencies
-
-```bash
+source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+cp .env.example .env        # fill in keys; GROQ_API_KEY required by default
 ```
 
----
-
-### 4. Configure Environment Variables
-
-Copy `.env.example` to `.env` and fill in your credentials:
+Place documents in `docs/`, then run:
 
 ```bash
-cp .env.example .env
+python agent.py dev       # connect worker to LiveKit Cloud; join via Agents Playground
+python agent.py console   # local mic/speaker test
 ```
 
-Edit `.env`:
+First boot indexes `docs/` into `chat-engine-storage/`; later boots reuse it unless documents changed.
 
-```env
-# LiveKit Cloud
-LIVEKIT_URL=wss://your-project.livekit.cloud
-LIVEKIT_API_KEY=your_livekit_api_key
-LIVEKIT_API_SECRET=your_livekit_api_secret
+Optional local fallback instead of Groq: set `LLM_PROVIDER=ollama`, run Ollama, and `ollama pull gemma3` (or set `OLLAMA_MODEL`).
 
-# Cartesia (TTS)
-CARTESIA_API_KEY=your_cartesia_api_key
+## Tests
 
-# AssemblyAI (STT)
-ASSEMBLYAI_API_KEY=your_assemblyai_api_key
-```
-
----
-
-### 5. Setup Knowledge Base Documents
-
-Place your PDF documents in the `docs/` folder. For example:
-- `docs/company.pdf`
-- `docs/products.pdf`
-- `docs/faq.pdf`
-
-> *When `agent.py` boots for the first time, it automatically indexes all PDFs in `docs/` and saves the vector store in `./chat-engine-storage` for instant restarts.*
-
----
-
-### 6. Pull Local LLM & Embedding Model
-
-Ensure Ollama is running and download the `gemma3` model:
+Offline unit tests (no API keys needed):
 
 ```bash
-ollama pull gemma3
+python -m unittest discover -s tests
 ```
 
----
+Live voice behaviour (barge-in timing, latency, retrieval quality) can only be verified with real keys and a live room — see BENCHMARKS.md for the measurement procedure.
 
-## 🎮 Running the Agent
+Hinglish ASR eval (WER + amount/person/intent accuracy on 30 code-switched cases, clean and 15 dB SNR noisy): see `evals/hinglish_asr_eval.py --help`. Not yet measured; no ASR numbers are claimed.
 
-### Development Mode (LiveKit Cloud)
+Real-audio eval: `evals/real_audio_manifest.json` holds 5 scripted ground-truth sentences to record; transcribe the clips, save transcripts JSON, then `python evals/real_audio_eval.py --transcripts transcripts.json` scores raw transcript vs `smart_format` (WER, amount/person/intent/time accuracy, STT + format latency). Not yet run on real clips; no numbers claimed.
 
-Connect your local worker to your LiveKit Cloud room:
+## Known limitations
 
-```bash
-python agent.py dev
-```
+- No token server/frontend yet: joining is via LiveKit Agents Playground or console mode.
+- No semantic cache or conversation memory beyond the session chat context.
+- Concurrency is untested; `scripts/stress_sessions.py` only scaffolds connect checks.
+- Retrieval quality (recall/precision) has not been evaluated against a labelled set.
 
-1. Open your [LiveKit Agents Playground](https://agents-playground.livekit.io/).
-2. Connect to your LiveKit Cloud project.
-3. Start speaking into your mic! The agent will greet you with **"HELLO BOSS"** and answer any questions from your docs.
+## License
 
-### Console Mode (Local Mic & Speaker)
-
-To test directly from your terminal without opening a browser:
-
-```bash
-python agent.py console
-```
-
----
-
-## 🧩 How It Works (Deep Dive)
-
-### LiveKit 1.8+ Adapter Bridge
-
-LiveKit Agents 1.8+ expects LLMs to implement the `livekit.agents.llm.LLM` and `LLMStream` interfaces. Since LlamaIndex has its own native async streaming engine (`astream_chat`), `agent.py` contains a custom bridging layer:
-
-```python
-class LlamaIndexLLMStream(livekit_llm.LLMStream):
-    async def _main_task(self) -> None:
-        response_stream = await self._chat_engine.astream_chat(
-            user_text,
-            chat_history=llama_history,
-        )
-        async for delta in response_stream.async_response_gen():
-            if delta:
-                self._event_ch.send_nowait(
-                    livekit_llm.ChatChunk(
-                        id=str(uuid.uuid4()),
-                        delta=livekit_llm.ChoiceDelta(role="assistant", content=delta)
-                    )
-                )
-```
-
-This ensures zero-latency streaming between LlamaIndex RAG and the Cartesia TTS voice synthesizer.
-
-### RAG Indexing & Vector Search
-
-- **Chunking & Indexing:** `SimpleDirectoryReader("docs").load_data()` processes knowledge documents into searchable vectors using `bge-small-en-v1.5`.
-- **Persistence:** Serialized into `chat-engine-storage/docstore.json`. Re-indexing is skipped on subsequent runs if the directory already exists.
-- **Context Injection:** When the user speaks, LlamaIndex performs semantic search over the vectorized nodes and injects matching excerpts directly into the LLM system context.
-
-### Voice Lifecycle & Interruption Handling
-
-1. **Prewarm:** Silero VAD model is loaded into memory during worker initialization (`prewarm_fnc`) to avoid cold-start delays.
-2. **Auto-Subscribe:** When a user joins the room, audio stream subscriptions begin immediately.
-3. **Barge-In:** If the user starts speaking while the agent is responding, Silero detects speech and interrupts the Cartesia audio stream instantly.
-
----
-
-## 📄 License
-
-Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for more information.
+MIT — see [LICENSE](LICENSE).
