@@ -1,16 +1,18 @@
 # Core
-python-dotenv
+python-dotenv>=1.0.0,<2.0.0
 
-# LlamaIndex
-llama-index-core
-llama-index-llms-ollama
-llama-index-embeddings-huggingface
-pypdf
+# LlamaIndex RAG (integration packages version independently; ranges let
+# pip resolve versions compatible with the pinned core)
+llama-index-core>=0.14.0,<0.15.0
+llama-index-llms-groq>=0.7.0,<1.0.0
+# Optional fallback only (LLM_PROVIDER=ollama); Groq is the default.
+llama-index-llms-ollama>=0.5.0,<1.0.0
+llama-index-embeddings-huggingface>=0.5.0,<1.0.0
+pypdf>=5.0.0,<6.0.0
 
-# LiveKit Agents Framework
-livekit
-livekit-agents
-livekit-plugins-silero
-livekit-plugins-assemblyai
-livekit-plugins-cartesia
-livekit-plugins-llama-index
+# LiveKit Agents (1.x; turn_handling + adaptive interruption)
+livekit>=1.0.0,<2.0.0
+livekit-agents>=1.5.0,<2.0.0
+livekit-plugins-silero>=1.5.0,<2.0.0
+livekit-plugins-assemblyai>=1.5.0,<2.0.0
+livekit-plugins-cartesia>=1.5.0,<2.0.0
